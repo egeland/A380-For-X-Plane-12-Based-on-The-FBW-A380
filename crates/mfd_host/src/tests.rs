@@ -756,3 +756,30 @@ fn the_rta_page_takes_an_hhmm_entry_and_sends_the_rta() {
         "{out:?}"
     );
 }
+
+#[test]
+fn a_second_rta_at_another_waypoint_is_refused() {
+    let db = db();
+    let mut core = FmsCore::new();
+    core.command(&db, Envelope { id: 1, command: HostCommand::Plan(Plan::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: PlanRef::Active }) });
+    // A second waypoint so a conflicting RTA has somewhere else to go.
+    let bpk = fms::navdb::NavDatabase::search_fix(&db, "BPK").into_iter().next().unwrap();
+    core.command(&db, Envelope { id: 2, command: HostCommand::Plan(Plan::NextWaypoint { index: 0, waypoint: bpk, plan: PlanRef::Active }) });
+    core.command(&db, Envelope { id: 3, command: HostCommand::Plan(Plan::TemporaryInsert) });
+    let legs = model::vert_rev_legs(&UiState::new(true), &Sources::from_snapshot(&core.snapshot(), sources::NO_VARS, &[]));
+    assert!(legs.len() >= 2, "need two waypoints: {legs:?}");
+    core.command(&db, Envelope { id: 4, command: HostCommand::Plan(Plan::SetPilotRta { index: legs[0], seconds: Some(52200.), plan: PlanRef::Active }) });
+    let s = core.snapshot();
+    let src = Sources::from_snapshot(&s, sources::NO_VARS, &[]);
+    let mut m = Mfd::default();
+    m.capt.navigate("fms/active/f-pln-vert-rev/rta");
+    m.build(&src);
+    // The RTA lands in TMPY (destructive edit on the active plan); the page follows plan_index into it.
+    assert_eq!(s.plans[1].as_ref().unwrap().rta_leg(), Some(legs[0]));
+    m.capt.revised_leg = Some(*legs.last().unwrap());
+    m.build(&src);
+    let out = typed(&mut m, &src, "c|field:RTA", "1530");
+    assert!(out.is_empty(), "nothing is sent: {out:?}");
+    assert_eq!(m.capt.entry_message.as_deref(), Some(crate::input::RTA_ALREADY_EXISTING));
+    assert_eq!(core.snapshot().plans[1].as_ref().unwrap().rta_leg(), Some(legs[0]), "the refused entry left no RTA");
+}
