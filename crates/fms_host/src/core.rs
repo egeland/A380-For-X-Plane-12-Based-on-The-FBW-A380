@@ -592,6 +592,11 @@ impl FmsCore {
             HostCommand::ActivateApproach => {
                 let pi = self.current_phase_inputs();
                 if self.phase.try_go_in_approach_phase(&pi) {
+                    if let Some(plan) = self.fms.plans[0].as_mut() {
+                        if let Some(index) = plan.rta_leg() {
+                            plan.set_pilot_rta_at(index, None);
+                        }
+                    }
                     self.process_transitions(db);
                     Ok(())
                 } else {
@@ -1815,6 +1820,26 @@ mod tests {
         let v = core.snapshot().navaids;
         assert!(v.deselected.is_empty());
         assert_eq!((v.vor[1].ident.as_deref(), v.vor[1].frequency, v.vor[1].freq_manual), (None, Some(110.3), true));
+    }
+
+    #[test]
+    fn activating_the_approach_deletes_the_rta() {
+        use fms::plan::{Element, SegmentKind};
+        let db = MemoryNavDb::default();
+        let inputs = Inputs { on_ground: false, n2: [60.; 4], ..Inputs::default() };
+        let mut core = FmsCore::new();
+        core.tick(&db, 50., &inputs);
+        {
+            let plan = core.fms.plans[0].as_mut().expect("active plan");
+            let mut leg = fms::plan::Leg::from_enroute_fix(&fms::navdb::Fix::lat_long("CPT", 51., -1.), None, fms::plan::LegType::IF);
+            leg.pilot_rta = Some(51_800.);
+            plan.seg_mut(SegmentKind::Enroute).legs.push(Element::Leg(Box::new(leg)));
+            plan.increment_version();
+        }
+        enter(&mut core, FlightPhase::Cruise);
+        core.command(&db, Envelope { id: 1, command: HostCommand::ActivateApproach });
+        assert_eq!(core.phase.phase(), FlightPhase::Approach);
+        assert_eq!(core.fms.active().unwrap().rta_leg(), None);
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub enum Command {
     InsertDiscontinuityAfter { index: usize, plan: PlanRef },
     SetPilotAltitudeConstraint { index: usize, descent: bool, constraint: Option<AltitudeConstraint>, plan: PlanRef },
     SetPilotSpeedConstraint { index: usize, descent: bool, speed: Option<f64>, plan: PlanRef },
+    SetPilotRta { index: usize, seconds: Option<f64>, plan: PlanRef },
     AddOrUpdateCruiseStep { index: usize, altitude: f64, plan: PlanRef },
     RemoveCruiseStep { index: usize, plan: PlanRef },
     TemporaryInsert,
@@ -316,6 +317,11 @@ impl Fms {
             Command::SetPilotSpeedConstraint { index, descent, speed, plan } => {
                 let target = self.prepare_destructive_modification(plan)?;
                 self.plan_mut(target)?.set_pilot_speed_constraint_at(index, descent, speed);
+                Ok(())
+            }
+            Command::SetPilotRta { index, seconds, plan } => {
+                let target = self.prepare_destructive_modification(plan)?;
+                self.plan_mut(target)?.set_pilot_rta_at(index, seconds);
                 Ok(())
             }
             Command::AddOrUpdateCruiseStep { index, altitude, plan } => {

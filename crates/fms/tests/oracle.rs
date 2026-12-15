@@ -304,6 +304,7 @@ impl Replay {
                 plan: PlanRef::Active,
             },
             "addOrUpdateCruiseStep" => Command::AddOrUpdateCruiseStep { index: num(0), altitude: args.get(1).and_then(|a| a.trim().parse().ok()).unwrap_or(0.), plan: PlanRef::Active },
+            "setPilotRtaAt" => Command::SetPilotRta { index: num(0), seconds: args.get(1).and_then(|a| a.trim().parse().ok()), plan: PlanRef::Active },
 "active.sequence" => Command::Sequence { plan: PlanRef::Active },
             "setAlternate" => Command::SetAlternate { icao: Some(self.resolve(&args[0])), plan: PlanRef::Active },
             "enableAltn" => Command::EnableAltn { index: num(0), cruise_level: args.get(1).and_then(|a| a.trim().parse().ok()).unwrap_or(100.), plan: PlanRef::Active },
@@ -405,6 +406,7 @@ fn compare_plan(report: &mut Report, label: &str, golden: &Value, plan: Option<&
         };
         report.check(alt_ok, || format!("{tag}: altitude constraint {} vs {:?}", g["alt"], alt));
         report.check(g["spd"].is_null() == leg.speed_constraint().is_none(), || format!("{tag}: speed constraint"));
+        report.check(g["rta"].is_null() == leg.pilot_rta.is_none(), || format!("{tag}: rta"));
         let hold_ok = match (&g["hold"], leg.hold()) {
             (Value::Null, None) => true,
             (v, Some(h)) => v["type"].as_i64() == Some(h.hold_type as i64) && opt_f64(&v["inboundMagneticCourse"]) == h.inbound_magnetic_course && opt_f64(&v["distance"]) == h.distance && opt_f64(&v["time"]) == h.time,

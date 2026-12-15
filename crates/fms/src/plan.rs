@@ -250,6 +250,9 @@ pub struct Leg {
     pub constraint_type: i32,
     pub pilot_altitude: Option<AltitudeConstraint>,
     pub pilot_speed: Option<SpeedConstraint>,
+    /// Pilot-entered Required Time of Arrival at this leg's waypoint, seconds of the UTC day.
+    #[serde(default)]
+    pub pilot_rta: Option<f64>,
     pub cruise_step: Option<CruiseStep>,
     #[serde(default)]
     pub default_hold: Option<HoldData>,
@@ -270,6 +273,7 @@ impl Leg {
             constraint_type: CONSTRAINT_UNKNOWN,
             pilot_altitude: None,
             pilot_speed: None,
+            pilot_rta: None,
             cruise_step: None,
             default_hold: None,
             modified_hold: None,
@@ -290,6 +294,7 @@ impl Leg {
             constraint_type,
             pilot_altitude: None,
             pilot_speed: None,
+            pilot_rta: None,
             cruise_step: None,
             default_hold,
             modified_hold: None,
@@ -320,6 +325,7 @@ impl Leg {
             constraint_type: CONSTRAINT_UNKNOWN,
             pilot_altitude: None,
             pilot_speed: None,
+            pilot_rta: None,
             cruise_step: None,
             default_hold: None,
             modified_hold: None,
@@ -354,6 +360,7 @@ impl Leg {
             constraint_type: CONSTRAINT_UNKNOWN,
             pilot_altitude: None,
             pilot_speed: None,
+            pilot_rta: None,
             cruise_step: None,
             default_hold: None,
             modified_hold: None,
@@ -378,6 +385,7 @@ impl Leg {
             constraint_type: CONSTRAINT_UNKNOWN,
             pilot_altitude: None,
             pilot_speed: None,
+            pilot_rta: None,
             cruise_step: None,
             default_hold: None,
             modified_hold: None,
@@ -491,6 +499,7 @@ impl Leg {
         self.definition.vertical_angle = None;
         self.clear_altitude_constraints();
         self.clear_speed_constraints();
+        self.pilot_rta = None;
     }
 
     pub fn requires_turn_direction(&self) -> bool {
@@ -1177,6 +1186,7 @@ impl FlightPlan {
     }
 
     fn merge_constraints(first: &mut Leg, second: &Leg) {
+        // shortcut: pilot_rta is not carried over on duplicate-leg merge (safe failure: it is lost); carry same-waypoint RTAs if this ever bites
         let only_first_pilot_speed = first.pilot_speed.is_some() && second.pilot_speed.is_none();
         if !only_first_pilot_speed {
             first.pilot_speed = second.pilot_speed.clone();
@@ -1297,6 +1307,33 @@ impl FlightPlan {
             self.set_last_clb_constraint_waypoint(index);
         }
         self.increment_version();
+    }
+
+    /// Entering an RTA at another leg moves it: a plan holds at most one.
+    /// `None` deletes the RTA at `index`.
+    pub fn set_pilot_rta_at(&mut self, index: usize, seconds: Option<f64>) {
+        if let Some(t) = seconds {
+            self.clear_pilot_rta();
+            if let Some(leg) = self.leg_at_mut(index) {
+                leg.pilot_rta = Some(t);
+            }
+        } else if let Some(leg) = self.leg_at_mut(index) {
+            leg.pilot_rta = None;
+        }
+        self.increment_version();
+    }
+
+    /// The only leg carrying a pilot RTA, if any.
+    pub fn rta_leg(&self) -> Option<usize> {
+        self.all_legs().iter().position(|e| e.leg().is_some_and(|l| l.pilot_rta.is_some()))
+    }
+
+    fn clear_pilot_rta(&mut self) {
+        for element in self.segments.iter_mut().flat_map(|s| s.legs.iter_mut()) {
+            if let Some(l) = element.leg_mut() {
+                l.pilot_rta = None;
+            }
+        }
     }
 
     fn set_last_clb_constraint_waypoint(&mut self, index: usize) {

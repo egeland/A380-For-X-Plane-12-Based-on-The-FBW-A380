@@ -45,6 +45,17 @@ fn a_saved_plan_carries_its_format_version() {
 }
 
 #[test]
+fn a_plan_saved_before_rta_existed_still_loads() {
+    let db = db();
+    let plan = city_pair_plan(&db);
+    let json = plan.serialize_json();
+    assert!(json.contains("\"pilot_rta\":null"));
+    let legacy = json.replace("\"pilot_rta\":null,", "").replace(",\"pilot_rta\":null", "").replace("\"pilot_rta\":null", "");
+    let back = FlightPlan::deserialize_json(&legacy, Some(&db as &dyn NavDatabase)).expect("load legacy save");
+    assert_eq!(back.rta_leg(), None);
+}
+
+#[test]
 fn origin_and_destination_set_default_performance_data() {
     let db = db();
     let plan = city_pair_plan(&db);

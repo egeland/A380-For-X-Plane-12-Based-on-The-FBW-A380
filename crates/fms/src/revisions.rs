@@ -35,6 +35,7 @@ impl Leg {
             constraint_type: CONSTRAINT_UNKNOWN,
             pilot_altitude: None,
             pilot_speed: None,
+            pilot_rta: None,
             cruise_step: None,
             default_hold: None,
             modified_hold: None,

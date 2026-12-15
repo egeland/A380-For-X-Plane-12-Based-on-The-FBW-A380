@@ -301,3 +301,54 @@ fn an_approach_ending_away_from_the_runway_ends_the_plan_at_its_missed_approach_
     assert_ne!(leg(plan, destination).definition.waypoint_descriptor, Some(fms::plan::DESCRIPTOR_RUNWAY));
     assert_eq!(leg(plan, destination).leg_type, LegType::CF);
 }
+
+#[test]
+fn the_flight_plan_holds_one_pilot_rta_which_can_be_moved_and_cleared() {
+    let db = fixture_database();
+    let mut fms = Fms::new();
+    fms.execute(&db, Command::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: PlanRef::Active }).unwrap();
+
+    // A pilot entry on the active plan lands in the temporary plan, like every constraint.
+    fms.execute(&db, Command::SetPilotRta { index: 0, seconds: Some(51_800.), plan: PlanRef::Active }).unwrap();
+    assert!(fms.has_temporary());
+    let tmpy = fms.plan(PlanRef::Temporary).unwrap();
+    assert_eq!(tmpy.rta_leg(), Some(0));
+    assert_eq!(leg(tmpy, 0).pilot_rta, Some(51_800.));
+    fms.execute(&db, Command::TemporaryInsert).unwrap();
+    assert_eq!(fms.active().unwrap().rta_leg(), Some(0));
+
+    // Only one RTA at a time: entering a new one moves it within the plan.
+    fms.execute(&db, Command::SetPilotRta { index: 2, seconds: Some(52_200.), plan: PlanRef::Active }).unwrap();
+    let tmpy = fms.plan(PlanRef::Temporary).unwrap();
+    assert_eq!(tmpy.rta_leg(), Some(2));
+    assert_eq!(leg(tmpy, 2).pilot_rta, Some(52_200.));
+    fms.execute(&db, Command::TemporaryInsert).unwrap();
+    let plan = fms.active().unwrap();
+    assert_eq!(plan.rta_leg(), Some(2));
+    assert_eq!(leg(plan, 0).pilot_rta, None);
+
+    // DELETE clears it.
+    fms.execute(&db, Command::SetPilotRta { index: 2, seconds: None, plan: PlanRef::Active }).unwrap();
+    fms.execute(&db, Command::TemporaryInsert).unwrap();
+    assert_eq!(fms.active().unwrap().rta_leg(), None);
+}
+
+#[test]
+fn the_rta_dies_with_its_leg_and_with_cleared_constraints() {
+    let db = fixture_database();
+    let mut fms = Fms::new();
+    let secondary = PlanRef::Secondary(1);
+    fms.execute(&db, Command::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: secondary }).unwrap();
+
+    // Deleting the RTA waypoint takes the RTA with it.
+    fms.execute(&db, Command::SetPilotRta { index: 2, seconds: Some(51_800.), plan: secondary }).unwrap();
+    assert_eq!(fms.plan(secondary).unwrap().rta_leg(), Some(2));
+    fms.execute(&db, Command::DeleteElementAt { index: 2, insert_discontinuity: false, plan: secondary }).unwrap();
+    assert_eq!(fms.plan(secondary).unwrap().rta_leg(), None);
+
+    // Restructures clear leg constraints (restring, missed-approach stringing) and the RTA too.
+    let mut leg = Leg::from_enroute_fix(&fms::navdb::Fix::lat_long("CPT", 51., -1.), None, fms::plan::LegType::IF);
+    leg.pilot_rta = Some(51_800.);
+    leg.clear_constraints();
+    assert_eq!(leg.pilot_rta, None);
+}
