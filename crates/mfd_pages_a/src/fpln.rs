@@ -18,6 +18,8 @@ pub struct LineData {
     pub overfly: bool,
     pub annotation: String,
     pub eta_ms: Option<f64>,
+    /// A pilot RTA at this waypoint: shown in place of the ETA, absolute UTC ms.
+    pub rta_ms: Option<f64>,
     pub is_pseudo: bool,
     pub is_altn: bool,
     pub is_missed: bool,
@@ -421,7 +423,10 @@ fn render_line(m: &FplnModel, d: &LineData, prev: Option<&LineData>) -> Node {
     let time_text = if is_hold {
         d.hold_speed.map(|s| format!("{:.0}", s)).unwrap_or_default()
     } else if global_active {
-        d.eta_ms.filter(|e| *e != 0.0).map(utc_hhmm).unwrap_or_else(|| "--:--".into())
+        d.rta_ms
+            .or(d.eta_ms.filter(|e| *e != 0.0))
+            .map(utc_hhmm)
+            .unwrap_or_else(|| "--:--".into())
     } else {
         "--:--".into()
     };

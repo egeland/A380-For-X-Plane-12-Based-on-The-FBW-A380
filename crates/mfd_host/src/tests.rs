@@ -835,3 +835,28 @@ fn the_rta_page_shows_the_rta_the_delete_button_and_ett() {
     assert!(!vm.delete_rta_disabled, "DELETE RTA enabled with an RTA present");
     assert_eq!(vm.ett, "02:00:00", "ETT is the predicted time still to fly to the RTA waypoint");
 }
+
+#[test]
+fn the_fpln_time_column_shows_the_rta_at_its_waypoint() {
+    let db = db();
+    let mut core = FmsCore::new();
+    core.command(&db, Envelope { id: 1, command: HostCommand::Plan(Plan::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: PlanRef::Active }) });
+    let bpk = fms::navdb::NavDatabase::search_fix(&db, "BPK").into_iter().next().unwrap();
+    core.command(&db, Envelope { id: 2, command: HostCommand::Plan(Plan::NextWaypoint { index: 0, waypoint: bpk, plan: PlanRef::Active }) });
+    core.command(&db, Envelope { id: 3, command: HostCommand::Plan(Plan::TemporaryInsert) });
+    let legs = model::vert_rev_legs(&UiState::new(true), &Sources::from_snapshot(&core.snapshot(), sources::NO_VARS, &[]));
+    core.command(&db, Envelope { id: 4, command: HostCommand::Plan(Plan::SetPilotRta { index: legs[0], seconds: Some(14. * 3600. + 30. * 60.), plan: PlanRef::Active }) });
+    core.command(&db, Envelope { id: 5, command: HostCommand::Plan(Plan::TemporaryInsert) });
+    let mut s = core.snapshot();
+    // A prediction at the RTA leg would read 13:00; the RTA 14:30 overrides it.
+    s.predictions.insert(legs[0], fms_host::WaypointPrediction { seconds_from_present: 3600. * 11. + 1800., ..Default::default() });
+    s.predictions.insert(legs[1], fms_host::WaypointPrediction { seconds_from_present: 3600., ..Default::default() });
+    let now = |n: &str| if n == "E:ZULU TIME" { 3600. * 10. } else { 0. };
+    let src = Sources::from_snapshot(&s, &now, &[]);
+    let lines = model::fpln_line_data(src.plan(0), model::preds(0, &src), model::pwps(0, &src));
+    let line = lines.iter().find(|l| l.original_leg_index == Some(legs[0])).unwrap();
+    assert_eq!(line.rta_ms.map(mfd_pages_a::fpln::utc_hhmm), Some("14:30".into()), "the RTA shows in place of the ETA");
+    // Other legs keep their predictions.
+    let other = lines.iter().find(|l| l.original_leg_index.is_some_and(|i| i != legs[0]) && l.eta_ms.is_some()).expect("another predicted leg");
+    assert_eq!(other.rta_ms, None);
+}

@@ -177,6 +177,7 @@ fn legs_lines(plan: &FlightPlan, start: usize, altn: bool, preds: Preds, pwps: &
                     speed_prediction: p.map(|(p, _)| p.speed),
                     efob_prediction_kg: p.map(|(p, _)| p.estimated_fuel_on_board * 0.453_592_37),
                     eta_ms: p.filter(|(_, now)| *now > 0.).map(|(p, now)| (now + p.seconds_from_present) * 1000.),
+                    rta_ms: l.pilot_rta.map(|rta| rta * 1000.),
                     kind: if l.is_hx() { "hold".into() } else { "waypoint".into() },
                     original_leg_index: Some(i),
                     ident: l.ident.clone(),
