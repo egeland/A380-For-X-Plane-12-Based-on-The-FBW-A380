@@ -605,14 +605,16 @@ fn button(ui: &mut UiState, src: &Sources, label: &str) -> Vec<Out> {
             reset_revised(ui);
         }
         "CANCEL NOISE" if ui.page() == Page::Perf => return vec![perf(idx, Entry::NoiseEnabled(false))],
-        "DELETE SPD CSTR" | "DELETE ALT CSTR" if ui.page() == Page::VertRev => {
+        "DELETE SPD CSTR" | "DELETE ALT CSTR" | "DELETE RTA" if ui.page() == Page::VertRev => {
             let Some(leg) = model::vert_rev_selected(ui, src) else { return Vec::new() };
             let r = PlanRef::from_index(idx);
             let descent = src.phase >= model::PHASE_CRUISE;
             return vec![if label == "DELETE SPD CSTR" {
                 plan_cmd(Plan::SetPilotSpeedConstraint { index: leg, descent, speed: None, plan: r })
-            } else {
+            } else if label == "DELETE ALT CSTR" {
                 plan_cmd(Plan::SetPilotAltitudeConstraint { index: leg, descent, constraint: None, plan: r })
+            } else {
+                plan_cmd(Plan::SetPilotRta { index: leg, seconds: None, plan: r })
             }];
         }
         "ERASE TMPY" | "ERASE" | "ERASE DIR TO" => {

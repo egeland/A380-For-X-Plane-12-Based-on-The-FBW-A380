@@ -783,3 +783,32 @@ fn a_second_rta_at_another_waypoint_is_refused() {
     assert_eq!(m.capt.entry_message.as_deref(), Some(crate::input::RTA_ALREADY_EXISTING));
     assert_eq!(core.snapshot().plans[1].as_ref().unwrap().rta_leg(), Some(legs[0]), "the refused entry left no RTA");
 }
+
+#[test]
+fn an_rta_clears_with_an_empty_entry_and_the_delete_button() {
+    let db = db();
+    let mut core = FmsCore::new();
+    core.command(&db, Envelope { id: 1, command: HostCommand::Plan(Plan::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: PlanRef::Active }) });
+    let bpk = fms::navdb::NavDatabase::search_fix(&db, "BPK").into_iter().next().unwrap();
+    core.command(&db, Envelope { id: 2, command: HostCommand::Plan(Plan::NextWaypoint { index: 0, waypoint: bpk, plan: PlanRef::Active }) });
+    core.command(&db, Envelope { id: 3, command: HostCommand::Plan(Plan::TemporaryInsert) });
+    let legs = model::vert_rev_legs(&UiState::new(true), &Sources::from_snapshot(&core.snapshot(), sources::NO_VARS, &[]));
+    core.command(&db, Envelope { id: 4, command: HostCommand::Plan(Plan::SetPilotRta { index: legs[0], seconds: Some(52200.), plan: PlanRef::Active }) });
+    let s = core.snapshot();
+    let src = Sources::from_snapshot(&s, sources::NO_VARS, &[]);
+    let mut m = Mfd::default();
+    m.capt.navigate("fms/active/f-pln-vert-rev/rta");
+    m.build(&src);
+    // CLR (the Delete key) is how a field entry clears.
+    m.act(&src, "c|field:RTA");
+    let out = m.key(&src, None, Key::Delete).1;
+    assert!(
+        matches!(&out[..], [Out::Fms(HostCommand::Plan(Plan::SetPilotRta { index, seconds: None, .. }))] if *index == legs[0]),
+        "an empty entry clears: {out:?}"
+    );
+    let out = m.act(&src, "c|btn:DELETE RTA *");
+    assert!(
+        matches!(&out[..], [Out::Fms(HostCommand::Plan(Plan::SetPilotRta { index, seconds: None, .. }))] if *index == legs[0]),
+        "DELETE RTA clears: {out:?}"
+    );
+}
