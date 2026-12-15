@@ -48,6 +48,10 @@ pub struct VertRevModel {
     pub selected_waypoint: String,
     pub editing: VertRevEditing,
     pub ett: String,
+    pub rta: String,
+    pub rta_disabled: bool,
+    pub delete_rta_disabled: bool,
+    pub rta_message: String,
     pub constraint_type: String,
     pub clb_des_visible: bool,
     pub speed_message: String,
@@ -88,6 +92,10 @@ impl Default for VertRevModel {
             selected_waypoint: "-------".into(),
             editing: VertRevEditing::None,
             ett: "--:--:--".into(),
+            rta: "---".into(),
+            rta_disabled: true,
+            delete_rta_disabled: true,
+            rta_message: String::new(),
             constraint_type: String::new(),
             clb_des_visible: false,
             speed_message: String::new(),
@@ -213,10 +221,37 @@ fn clb_des(m: &VertRevModel, prefix: &str, selected: Option<usize>) -> Node {
         .child(radio_button_group(&format!("{}_MFD_{}", m.cap_or_fo, prefix), &["CLB CSTR", "DES CSTR"], selected, RadioColor::Amber, &[]))
 }
 
+fn rta_header(m: &VertRevModel) -> Vec<Node> {
+    vec![
+        Node::new("div").child(Node::el("span", "mfd-label biggest amber").text(&m.rta_message)),
+        Node::new("div")
+            .style("display: flex; flex-direction: row; justify-content: center; align-items: center; margin-top: 25px;")
+            .child(Node::el("span", "mfd-label bigger mfd-spacing-right").text("RTA AT "))
+            .child(wpt_dropdown(m, "rtaWptDropdown", &m.selected_waypoint, false)),
+    ]
+}
+
 fn rta_page(m: &VertRevModel) -> Node {
+    let line = Node::el("div", "mfd-vert-rev-spd-cstr-line")
+        .child(aw::keyed(
+            fld(Fld {
+                text: &m.rta,
+                trailing: "",
+                align: "flex-end",
+                style: "width: 175px;",
+                disabled: m.rta_disabled,
+                computed: false,
+                tmpy: m.tmpy_active,
+                root: "",
+                digits: 4,
+            }),
+            "RTA",
+        ))
+        .child(btn_node(delete_label("DELETE", "RTA", false), m.delete_rta_disabled, false, "adding-right: 2px;"));
     Node::new("div")
-        .style("display: flex; flex-direction: column; justify-content: center; align-items: center;")
-        .child(Node::el("span", "mfd-label").text("NOT IMPLEMENTED"))
+        .style("display: flex; flex-direction: column; justify-content: center; align-items: center; margin-top: 15px;")
+        .children(rta_header(m))
+        .child(line)
         .child(
             Node::new("div")
                 .style("display: flex; flex-direction: row; margin-top: 20px; justify-content: center; align-items: center;")
@@ -226,8 +261,8 @@ fn rta_page(m: &VertRevModel) -> Node {
                     trailing: "",
                     align: "center",
                     style: "width: 175px;",
-                    disabled: false,
-                    computed: false,
+                    disabled: true,
+                    computed: true,
                     tmpy: m.tmpy_active,
                     root: "",
                     digits: 6,

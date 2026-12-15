@@ -36,6 +36,7 @@ pub const FORMAT_ERROR: &str = "FORMAT ERROR";
 pub const NOT_ALLOWED: &str = "NOT ALLOWED";
 pub const NOT_IN_DATABASE: &str = "NOT IN DATABASE";
 pub const OUT_OF_RANGE: &str = "ENTRY OUT OF RANGE";
+pub const RTA_ALREADY_EXISTING: &str = "RTA ALREADY EXISTING";
 
 const SCRATCHPAD_MAX: usize = 24;
 
@@ -1084,6 +1085,15 @@ fn commit(ui: &mut UiState, src: &Sources, db: Option<&dyn NavDatabase>, label: 
         (Page::Perf, "RADIO") => p(Entry::ApproachRadioMinimum(if matches!(text, "NO DH" | "NODH" | "NONE" | "NO") { Some(0.) } else { altitude(text, 1.)? })),
         (Page::Perf, "VAPP") => p(Entry::Vapp(knots(text)?)),
         (Page::VertRev, "STEP ALT") => step_altitude(ui, src, nth.saturating_sub(1), alt_or_fl(text)?),
+        (Page::VertRev, "RTA") => {
+            let leg = model::vert_rev_selected(ui, src).ok_or(NOT_ALLOWED)?;
+            let seconds = time_utc(text)?;
+            // The FMS carries one RTA per plan; a second one at another waypoint is refused (same-leg entry overwrites).
+            if seconds.is_some() && src.plan(idx).is_some_and(|p| p.rta_leg().is_some_and(|l| l != leg)) {
+                return Err(RTA_ALREADY_EXISTING);
+            }
+            Ok(vec![plan_cmd(Plan::SetPilotRta { index: leg, seconds, plan: r })])
+        }
         (Page::VertRev, "SPD CSTR" | "SPD") => {
             let leg = model::vert_rev_selected(ui, src).ok_or(NOT_ALLOWED)?;
             Ok(vec![plan_cmd(Plan::SetPilotSpeedConstraint { index: leg, descent: src.phase >= model::PHASE_CRUISE, speed: knots(text)?, plan: r })])
@@ -1123,6 +1133,22 @@ fn commit(ui: &mut UiState, src: &Sources, db: Option<&dyn NavDatabase>, label: 
 
 fn perf_tab(ui: &UiState, src: &Sources) -> usize {
     ui.tab(Page::Perf, model::perf_tab_default(src, plan_index(ui, src)))
+}
+
+/// HHMM as seconds of the UTC day; an empty entry (or CLR) clears the RTA.
+fn time_utc(text: &str) -> Result<Option<f64>, &'static str> {
+    if text.is_empty() || text == "CLR" {
+        return Ok(None);
+    }
+    if text.len() == 4 && text.chars().all(|c| c.is_ascii_digit()) {
+        let h: f64 = text[..2].parse().map_err(|_| FORMAT_ERROR)?;
+        let m: f64 = text[2..].parse().map_err(|_| FORMAT_ERROR)?;
+        if h > 23. || m > 59. {
+            return Err(OUT_OF_RANGE);
+        }
+        return Ok(Some(h * 3600. + m * 60.));
+    }
+    Err(FORMAT_ERROR)
 }
 
 fn time_min(text: &str) -> Result<Option<f64>, &'static str> {

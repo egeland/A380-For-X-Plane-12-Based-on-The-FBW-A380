@@ -998,6 +998,11 @@ pub fn vert_rev(ui: &UiState, src: &Sources) -> VertRevModel {
         m.selected_waypoint = l.ident.clone();
         m.spd_cstr_disabled = false;
         m.alt_cstr_disabled = false;
+        m.rta_disabled = false;
+        if let Some(rta) = l.pilot_rta {
+            m.rta = format!("{:02}{:02}", (rta / 3600.) as i64 % 24, (rta % 3600.) as i64 / 60);
+            m.delete_rta_disabled = false;
+        }
         if let Some(s) = l.speed_constraint() {
             m.spd_cstr = format!("{:.0}", s.speed);
             m.delete_spd_cstr_disabled = false;

@@ -19,6 +19,14 @@ fn snapshot() -> Snapshot {
     core.snapshot()
 }
 
+fn typed(m: &mut Mfd, src: &Sources, act: &str, text: &str) -> Vec<Out> {
+    m.act(src, act);
+    for c in text.chars() {
+        m.key(src, None, Key::Char(c));
+    }
+    m.key(src, None, Key::Enter).1
+}
+
 fn acts(m: &Mfd) -> Vec<String> {
     let mut v = Vec::new();
     tree::acts(&m.tree, &mut v);
@@ -728,4 +736,23 @@ fn a_perf_page_with_no_weight_yet_still_reads_dashes() {
     assert!(m.rec_max_fl_not_avail, "the page marks it unavailable rather than showing a made-up level");
     assert_eq!(m.to_green_dot, None);
     assert_eq!(m.dest_eta, "--:--");
+}
+
+#[test]
+fn the_rta_page_takes_an_hhmm_entry_and_sends_the_rta() {
+    let db = db();
+    let mut core = FmsCore::new();
+    core.command(&db, Envelope { id: 1, command: HostCommand::Plan(Plan::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: PlanRef::Active }) });
+    let s = core.snapshot();
+    let src = Sources::from_snapshot(&s, sources::NO_VARS, &[]);
+    let mut m = Mfd::default();
+    m.capt.navigate("fms/active/f-pln-vert-rev/rta");
+    m.build(&src);
+    let leg = model::vert_rev_selected(&m.capt, &src).expect("a waypoint to put the RTA at");
+    assert!(acts(&m).iter().any(|a| a == "c|field:RTA"), "{:?}", acts(&m));
+    let out = typed(&mut m, &src, "c|field:RTA", "1430");
+    assert!(
+        matches!(&out[..], [Out::Fms(HostCommand::Plan(Plan::SetPilotRta { index, seconds: Some(v), plan: PlanRef::Active }))] if *index == leg && (v - 14. * 3600. - 30. * 60.).abs() < 1e-6),
+        "{out:?}"
+    );
 }
