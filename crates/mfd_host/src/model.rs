@@ -1018,6 +1018,15 @@ pub fn vert_rev(ui: &UiState, src: &Sources) -> VertRevModel {
             });
         }
     }
+    // ETT: the predicted time still to fly to the RTA waypoint; predictions exist for the active plan only.
+    if let Some(rta_leg) = p.rta_leg() {
+        m.ett = preds(idx, src)
+            .and_then(|(pm, _)| pm.get(&rta_leg))
+            .map(|pr| pr.seconds_from_present)
+            .filter(|s| *s >= 0.)
+            .map(|s| format!("{:02}:{:02}:{:02}", (s / 3600.) as i64, ((s % 3600.) / 60.) as i64, (s % 60.) as i64))
+            .unwrap_or_else(|| "--:--:--".into());
+    }
     m.speed_limit_speed = pd.and_then(|d| d.climb_speed_limit_speed).map(|v| format!("{v:.0}")).unwrap_or_else(|| "---".into());
     m.speed_limit_alt = pd.and_then(|d| d.climb_speed_limit_altitude).map(|v| alt_text(v, trans)).unwrap_or_else(|| "-----".into());
     m.speed_limit_pilot = pd.is_some_and(|d| d.is_climb_speed_limit_pilot_entered);

@@ -812,3 +812,26 @@ fn an_rta_clears_with_an_empty_entry_and_the_delete_button() {
         "DELETE RTA clears: {out:?}"
     );
 }
+
+#[test]
+fn the_rta_page_shows_the_rta_the_delete_button_and_ett() {
+    let db = db();
+    let mut core = FmsCore::new();
+    core.command(&db, Envelope { id: 1, command: HostCommand::Plan(Plan::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: PlanRef::Active }) });
+    let bpk = fms::navdb::NavDatabase::search_fix(&db, "BPK").into_iter().next().unwrap();
+    core.command(&db, Envelope { id: 2, command: HostCommand::Plan(Plan::NextWaypoint { index: 0, waypoint: bpk, plan: PlanRef::Active }) });
+    core.command(&db, Envelope { id: 3, command: HostCommand::Plan(Plan::TemporaryInsert) });
+    let legs = model::vert_rev_legs(&UiState::new(true), &Sources::from_snapshot(&core.snapshot(), sources::NO_VARS, &[]));
+    core.command(&db, Envelope { id: 4, command: HostCommand::Plan(Plan::SetPilotRta { index: legs[0], seconds: Some(14. * 3600. + 30. * 60.), plan: PlanRef::Active }) });
+    core.command(&db, Envelope { id: 5, command: HostCommand::Plan(Plan::TemporaryInsert) });
+    let mut s = core.snapshot();
+    s.predictions.insert(legs[0], fms_host::WaypointPrediction { seconds_from_present: 7200., ..Default::default() });
+    let src = Sources::from_snapshot(&s, sources::NO_VARS, &[]);
+    let mut m = Mfd::default();
+    m.capt.navigate("fms/active/f-pln-vert-rev/rta");
+    m.build(&src);
+    let vm = model::vert_rev(&m.capt, &src);
+    assert_eq!(vm.rta, "1430");
+    assert!(!vm.delete_rta_disabled, "DELETE RTA enabled with an RTA present");
+    assert_eq!(vm.ett, "02:00:00", "ETT is the predicted time still to fly to the RTA waypoint");
+}
