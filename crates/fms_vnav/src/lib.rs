@@ -16,6 +16,7 @@ pub mod modes;
 pub mod nd;
 pub mod predictions;
 pub mod profile;
+pub mod rta;
 pub mod speed_profile;
 pub mod strategy;
 pub mod tactical;
