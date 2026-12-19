@@ -19,13 +19,15 @@ pub struct Sources<'a> {
     pub pseudo_waypoints: &'a [fms_host::PseudoWaypointPrediction],
     /// The computed speeds, levels and weights the PERF pages show.
     pub perf_live: &'a fms_host::PerfLive,
+    /// Achievable RTA arrival window (earliest, latest) in seconds of the UTC day.
+    pub rta_window: Option<(f64, f64)>,
 }
 
 pub const NO_VARS: &dyn Fn(&str) -> f64 = &|_| 0.;
 
 impl<'a> Sources<'a> {
     pub fn from_snapshot(s: &'a Snapshot, vars: &'a dyn Fn(&str) -> f64, messages: &'a [String]) -> Sources<'a> {
-        Sources { plans: &s.plans, perf: &s.perf, phase: s.phase, predictions: &s.predictions, vars, messages, navaids: &s.navaids, pseudo_waypoints: &s.pseudo_waypoints, perf_live: &s.perf_live }
+        Sources { plans: &s.plans, perf: &s.perf, phase: s.phase, predictions: &s.predictions, vars, messages, navaids: &s.navaids, pseudo_waypoints: &s.pseudo_waypoints, perf_live: &s.perf_live, rta_window: s.rta_window }
     }
 
     pub fn var(&self, name: &str) -> f64 {

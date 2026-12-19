@@ -149,6 +149,9 @@ pub struct VnavHost {
     pub rta_cruise_mach: Option<f64>,
     /// True when an RTA exists but even the fastest permitted speed arrives late.
     pub rta_infeasible: bool,
+    /// Achievable arrival window (earliest at MMO, latest at the slow bound) in seconds of
+    /// the UTC day, for the RTA entry's ENTRY OUT OF RANGE check.
+    pub rta_window: Option<(f64, f64)>,
     managed_profile: BTreeMap<usize, ManagedProfilePoint>,
     constraint_alt: f64,
     last_ready: Option<bool>,
@@ -157,7 +160,7 @@ pub struct VnavHost {
 
 impl Default for VnavHost {
     fn default() -> Self {
-        VnavHost { driver: VnavDriver::new(config()), params: None, modes: FcuModes::default(), predictions: BTreeMap::new(), rta_cruise_mach: None, rta_infeasible: false, managed_profile: BTreeMap::new(), constraint_alt: 0., last_ready: None, athr_speed_published: false }
+        VnavHost { driver: VnavDriver::new(config()), params: None, modes: FcuModes::default(), predictions: BTreeMap::new(), rta_cruise_mach: None, rta_infeasible: false, rta_window: None, managed_profile: BTreeMap::new(), constraint_alt: 0., last_ready: None, athr_speed_published: false }
     }
 }
 
@@ -392,6 +395,7 @@ impl VnavHost {
     fn rta_speed_search(&mut self, params: &ComputationParameters, ri: &RecomputeInputs<'_, 'static>, plan: &FlightPlan, calc: &[Option<LegCalc>], c: &VnavContext) {
         self.rta_cruise_mach = None;
         self.rta_infeasible = false;
+        self.rta_window = None;
         let Some((distance, rta_abs)) = plan.rta_leg().and_then(|leg| {
             let d = calc.get(leg).and_then(|c| c.as_ref()).map(|c| c.cumulative_distance_with_transitions)?;
             Some((d, plan.leg_at(leg).and_then(|l| l.pilot_rta)?))
@@ -411,9 +415,15 @@ impl VnavHost {
             let mut p = params.clone();
             p.managed_cruise_speed_mach = m;
             p.managed_cruise_speed = atm.cas_from_mach(cruise_alt, m);
+            driver.reset_coordinator_estimations(None);
             driver.recompute(&p, ri);
             driver.mcdu_profile.as_ref().filter(|m| m.is_ready_to_display).map_or(f64::NAN, |m| m.interpolate_everything_from_start(distance, true).seconds_from_present)
         };
+        // The entry check window: arrival at the fastest and slowest permitted speeds.
+        let (eta_slow, eta_fast) = (eta(slow), eta(fast));
+        if eta_slow.is_finite() && eta_fast.is_finite() {
+            self.rta_window = Some((now + eta_fast, now + eta_slow));
+        }
         match rta::search(target, slow, fast, &mut eta) {
             rta::RtaSearch::Speed(m) => {
                 // Leave the driver on the chosen speed, not on the last probed one.

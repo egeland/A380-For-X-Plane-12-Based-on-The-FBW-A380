@@ -53,6 +53,10 @@ pub struct Snapshot {
     /// The computed speeds, levels and weights the PERF pages show.
     #[serde(default)]
     pub perf_live: PerfLive,
+    /// Achievable RTA arrival window (earliest, latest) in seconds of the UTC day,
+    /// when an RTA is set. The RTA page refuses entries outside it.
+    #[serde(default)]
+    pub rta_window: Option<(f64, f64)>,
 }
 
 /// What the MFD PERF pages show that the crew did not type: the computed
@@ -337,6 +341,7 @@ impl FmsCore {
             pseudo_waypoints,
             navaids: self.navaids_view(),
             perf_live: self.perf_live.clone(),
+            rta_window: self.vnav.rta_window,
         }
     }
 
@@ -1892,6 +1897,11 @@ mod tests {
         let pfd = written(&core, "A32NX_SPEEDS_MANAGED_PFD").expect("a managed speed target");
         let rta_cas = fms_perf::isa::mach_to_kcas(m, 238.4);
         assert!((pfd - rta_cas).abs() < 1.0, "PFD {pfd} vs RTA cas {rta_cas}");
+        // The entry window brackets the achievable arrivals and contains the met RTA.
+        let (earliest, latest) = core.vnav.rta_window.expect("an achievable window");
+        assert!(earliest < latest, "earliest {earliest} before latest {latest}");
+        let rta_utc = (inputs.zulu_time_s + pred.seconds_from_present).rem_euclid(86_400.);
+        assert!(earliest <= rta_utc && rta_utc <= latest, "met RTA {rta_utc} outside [{earliest}, {latest}]");
     }
 
     #[test]
@@ -1903,6 +1913,10 @@ mod tests {
         run(&mut core, &db, &inputs, 105);
         assert!(core.vnav.rta_infeasible, "the search admits defeat");
         assert_eq!(core.vnav.rta_cruise_mach, None);
+        // The window still exposes the achievable range: the refused RTA sits before it.
+        let (earliest, _) = core.vnav.rta_window.expect("an achievable window");
+        let rta_utc = (inputs.zulu_time_s + baseline - 2400.).rem_euclid(86_400.);
+        assert!(rta_utc < earliest, "unreachable RTA {rta_utc} not before earliest {earliest}");
         // The managed cruise target stays ECON.
         let econ = fms_perf::cost_index::managed_cruise_speed_mach();
         let _ = (econ, baseline, leg);

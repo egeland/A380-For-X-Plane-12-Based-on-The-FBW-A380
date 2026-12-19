@@ -758,6 +758,30 @@ fn the_rta_page_takes_an_hhmm_entry_and_sends_the_rta() {
 }
 
 #[test]
+fn an_rta_outside_the_achievable_window_is_refused() {
+    let db = db();
+    let mut core = FmsCore::new();
+    core.command(&db, Envelope { id: 1, command: HostCommand::Plan(Plan::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: PlanRef::Active }) });
+    let mut s = core.snapshot();
+    // The host computed an achievable arrival window (from the RTA speed search bounds).
+    s.rta_window = Some((46_800., 57_600.));
+    let src = Sources::from_snapshot(&s, sources::NO_VARS, &[]);
+    let mut m = Mfd::default();
+    m.capt.navigate("fms/active/f-pln-vert-rev/rta");
+    m.build(&src);
+    let out = typed(&mut m, &src, "c|field:RTA", "0800");
+    assert!(out.is_empty(), "nothing is sent: {out:?}");
+    assert_eq!(m.capt.entry_message.as_deref(), Some(crate::input::OUT_OF_RANGE));
+    let out = typed(&mut m, &src, "c|field:RTA", "1700");
+    assert!(out.is_empty(), "nothing is sent: {out:?}");
+    assert_eq!(m.capt.entry_message.as_deref(), Some(crate::input::OUT_OF_RANGE));
+    // Inside the window the entry goes through.
+    let out = typed(&mut m, &src, "c|field:RTA", "1400");
+    assert!(matches!(&out[..], [Out::Fms(HostCommand::Plan(Plan::SetPilotRta { seconds: Some(v), .. }))] if (v - 14. * 3600.).abs() < 1e-6), "{out:?}");
+    assert_eq!(m.capt.entry_message, None);
+}
+
+#[test]
 fn a_second_rta_at_another_waypoint_is_refused() {
     let db = db();
     let mut core = FmsCore::new();
