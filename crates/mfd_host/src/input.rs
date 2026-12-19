@@ -1138,6 +1138,7 @@ fn perf_tab(ui: &UiState, src: &Sources) -> usize {
 }
 
 /// HHMM as seconds of the UTC day; an empty entry (or CLR) clears the RTA.
+/// shortcut: no achievability/window check — ENTRY OUT OF RANGE semantics land with the VNAV speed search (bead-3c5.3).
 fn time_utc(text: &str) -> Result<Option<f64>, &'static str> {
     if text.is_empty() || text == "CLR" {
         return Ok(None);
