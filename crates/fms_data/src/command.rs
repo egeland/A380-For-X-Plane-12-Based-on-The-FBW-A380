@@ -39,6 +39,9 @@ pub enum FmsMessage {
     LrcInUse,
     CrzFlAboveMaxFl,
     NewCrzAlt(f64),
+    AdjustSpdDueToRta,
+    RtaDeleted,
+    RtaNotConsideredForFuel,
 }
 
 impl FmsMessage {
@@ -50,6 +53,9 @@ impl FmsMessage {
             FmsMessage::LrcInUse => "LRC IN USE".into(),
             FmsMessage::CrzFlAboveMaxFl => "CRZ FL ABOVE MAX FL".into(),
             FmsMessage::NewCrzAlt(ft) => format!("NEW CRZ ALT - {ft:.0}"),
+            FmsMessage::AdjustSpdDueToRta => "ADJUST SPD DUE TO RTA".into(),
+            FmsMessage::RtaDeleted => "RTA DELETED".into(),
+            FmsMessage::RtaNotConsideredForFuel => "RTA NOT CONSIDERED FOR FUEL PLANNING".into(),
         }
     }
 }

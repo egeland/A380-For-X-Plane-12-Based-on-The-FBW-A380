@@ -184,6 +184,7 @@ pub struct FmsCore {
     last: Inputs,
     fms_cycle_ms: f64,
     cruise_latch: Option<f64>,
+    rta_infeasible_seen: bool,
     engine_out: bool,
     engine_failure_prev: bool,
     spawned: bool,
@@ -268,6 +269,7 @@ impl FmsCore {
             last: Inputs::default(),
             fms_cycle_ms: 0.,
             cruise_latch: None,
+            rta_infeasible_seen: false,
             engine_out: false,
             engine_failure_prev: false,
             spawned: false,
@@ -727,6 +729,13 @@ impl FmsCore {
             vnav.recompute(&self.vnav_context(inputs, phase), &legs);
             self.vnav = vnav;
             self.update_leg_speed_predictions(inputs);
+        }
+        // The RTA speed search gave up: tell the crew once, and re-arm when the RTA goes away.
+        if self.vnav.rta_infeasible && !self.rta_infeasible_seen {
+            self.rta_infeasible_seen = true;
+            self.sink.out.messages.push(fms_data::FmsMessage::AdjustSpdDueToRta.text());
+        } else if self.vnav.rta_window.is_none() {
+            self.rta_infeasible_seen = false;
         }
         if forced || efis_changed {
             let mut pwp = std::mem::take(&mut self.pwp);
@@ -1838,6 +1847,15 @@ mod tests {
         }
     }
 
+    /// Same, but keeps the footer messages each tick produces (they leave with the tick's outputs).
+    fn run_collect(core: &mut FmsCore, db: &MemoryNavDb, inputs: &Inputs, ticks: usize) -> Vec<String> {
+        let mut msgs = Vec::new();
+        for _ in 0..ticks {
+            msgs.extend(core.tick(db, 50., inputs).messages);
+        }
+        msgs
+    }
+
     fn seed_cruise_plan(core: &mut FmsCore, rta_leg: usize, rta: Option<f64>) {
         use fms::plan::{Element, SegmentKind};
         let plan = core.fms.plans[0].as_mut().expect("active plan");
@@ -1920,6 +1938,32 @@ mod tests {
         // The managed cruise target stays ECON.
         let econ = fms_perf::cost_index::managed_cruise_speed_mach();
         let _ = (econ, baseline, leg);
+    }
+
+    #[test]
+    fn the_fms_posts_the_rta_fuel_and_delete_messages() {
+        let db = MemoryNavDb::from_fixture_json(include_str!("../../fms/tests/fixtures/navdb.json")).expect("fixture");
+        let inputs = Inputs { on_ground: false, n2: [60.; 4], ..Inputs::default() };
+        let mut core = FmsCore::new();
+        core.tick(&db, 50., &inputs);
+        core.command(&db, Envelope { id: 1, command: HostCommand::Plan(fms::service::Command::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: fms::service::PlanRef::Active }) });
+        core.command(&db, Envelope { id: 2, command: HostCommand::Plan(fms::service::Command::SetPilotRta { index: 0, seconds: Some(51_800.), plan: fms::service::PlanRef::Active }) });
+        let msgs = run_collect(&mut core, &db, &inputs, 2);
+        assert!(msgs.iter().any(|m| m == "RTA NOT CONSIDERED FOR FUEL PLANNING"), "{msgs:?}");
+        core.command(&db, Envelope { id: 2, command: HostCommand::Plan(fms::service::Command::SetPilotRta { index: 0, seconds: None, plan: fms::service::PlanRef::Active }) });
+        let msgs = run_collect(&mut core, &db, &inputs, 2);
+        assert!(msgs.iter().any(|m| m == "RTA DELETED"), "{msgs:?}");
+    }
+
+    #[test]
+    fn the_fms_posts_adjust_speed_once_when_the_rta_cannot_be_met() {
+        let inputs = Inputs { on_ground: false, n2: [60.; 4], indicated_altitude_ft: 35_000., plane_altitude_ft: 35_000., true_airspeed_kt: 490., cas_kt: Some(280.), fqms_gross_weight_kg: Some(500_000.), fqms_fuel_on_board_kg: Some(100_000.), static_pressure_hpa: Some(238.4), ..Inputs::default() };
+        let (db, mut core) = city_pair_core(&inputs);
+        let (_, _, rta) = rta_on_last_leg(&mut core, &db, &inputs, -2400.);
+        let msgs = run_collect(&mut core, &db, &inputs, 105);
+        assert!(rta.is_some());
+        assert!(core.vnav.rta_infeasible, "the fixture reaches the infeasible branch");
+        assert!(msgs.iter().any(|m| m == "ADJUST SPD DUE TO RTA"), "{msgs:?}");
     }
 
     #[test]

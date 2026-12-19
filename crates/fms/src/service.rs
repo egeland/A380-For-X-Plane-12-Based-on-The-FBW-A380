@@ -321,7 +321,17 @@ impl Fms {
             }
             Command::SetPilotRta { index, seconds, plan } => {
                 let target = self.prepare_destructive_modification(plan)?;
+                let rta_at = |me: &Self, leg: usize| me.plan(target).and_then(|p| p.leg_at(leg)).and_then(|l| l.pilot_rta);
+                let old = self.plan(target).and_then(|p| p.rta_leg()).map(|l| rta_at(self, l)).unwrap_or(None);
                 self.plan_mut(target)?.set_pilot_rta_at(index, seconds);
+                let new = self.plan(target).and_then(|p| p.rta_leg()).map(|l| rta_at(self, l)).unwrap_or(None);
+                // The fuel plan keeps its cost-index profile: the crew must know the RTA is not honoured there.
+                if new.is_some() && old.is_none() {
+                    self.perf_events.push(fms_data::Event::Message(fms_data::FmsMessage::RtaNotConsideredForFuel));
+                }
+                if new.is_none() && old.is_some() {
+                    self.perf_events.push(fms_data::Event::Message(fms_data::FmsMessage::RtaDeleted));
+                }
                 Ok(())
             }
             Command::AddOrUpdateCruiseStep { index, altitude, plan } => {
