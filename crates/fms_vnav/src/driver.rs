@@ -164,6 +164,12 @@ impl<'a> VnavDriver<'a> {
         &self.coordinator
     }
 
+    /// Fresh coordinator estimates, so an eta re-evaluation is a pure function of
+    /// the inputs rather than of the recomputes that happened before it.
+    pub fn reset_coordinator_estimations(&mut self, estimated_destination_fuel: Option<f64>) {
+        self.coordinator.reset_estimations(estimated_destination_fuel, self.config);
+    }
+
     pub fn update(&mut self, dt_ms: f64, p: &ComputationParameters, i: &UpdateInputs) {
         if p.flight_phase < FlightPhase::Takeoff {
             return;

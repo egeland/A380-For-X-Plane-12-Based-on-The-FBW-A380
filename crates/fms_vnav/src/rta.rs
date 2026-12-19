@@ -19,11 +19,12 @@ const MACH_TOLERANCE: f64 = 0.001;
 
 /// Bisect a cruise speed in `[lo, hi]` (mach, `lo` slowest) so that the
 /// predicted eta at the RTA waypoint meets `target_seconds_from_present`.
-/// `eta` must be decreasing in speed.
+/// `eta` must be decreasing in speed; it may mutate state (the driver's
+/// predictions rerun for every candidate).
 ///
 /// Late beyond the fastest speed: infeasible. Early even at the slowest
 /// speed: fly the slowest speed, arriving ahead of the RTA.
-pub fn search(target_seconds_from_present: f64, lo: f64, hi: f64, eta: &dyn Fn(f64) -> f64) -> RtaSearch {
+pub fn search<F: FnMut(f64) -> f64>(target_seconds_from_present: f64, lo: f64, hi: f64, mut eta: F) -> RtaSearch {
     if !(target_seconds_from_present.is_finite() && lo.is_finite() && hi.is_finite() && lo <= hi) {
         return RtaSearch::Infeasible;
     }

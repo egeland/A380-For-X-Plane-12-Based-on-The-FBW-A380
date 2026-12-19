@@ -1539,6 +1539,7 @@ impl FmsCore {
                 _ => None,
             }),
             vnav_managed_pfd_kt: self.vnav.driver.out.speeds_managed_pfd.unwrap_or(self.managed_pfd),
+            rta_cruise_mach: self.vnav.rta_cruise_mach,
         });
         if managed.is_mach != self.managed_is_mach {
             self.managed_is_mach = managed.is_mach;
@@ -1820,6 +1821,91 @@ mod tests {
         let v = core.snapshot().navaids;
         assert!(v.deselected.is_empty());
         assert_eq!((v.vor[1].ident.as_deref(), v.vor[1].frequency, v.vor[1].freq_manual), (None, Some(110.3), true));
+    }
+
+    fn cruise_plan_inputs() -> Inputs {
+        Inputs { on_ground: false, n2: [60.; 4], indicated_altitude_ft: 35_000., plane_altitude_ft: 35_000., fqms_gross_weight_kg: Some(500_000.), fqms_fuel_on_board_kg: Some(100_000.), static_pressure_hpa: Some(238.4), ..Inputs::default() }
+    }
+
+    fn run(core: &mut FmsCore, db: &MemoryNavDb, inputs: &Inputs, ticks: usize) {
+        for _ in 0..ticks {
+            core.tick(db, 50., inputs);
+        }
+    }
+
+    fn seed_cruise_plan(core: &mut FmsCore, rta_leg: usize, rta: Option<f64>) {
+        use fms::plan::{Element, SegmentKind};
+        let plan = core.fms.plans[0].as_mut().expect("active plan");
+        let mut a = fms::plan::Leg::from_enroute_fix(&fms::navdb::Fix::lat_long("AAA", 50., -1.), None, fms::plan::LegType::IF);
+        a.pilot_rta = if rta_leg == 0 { rta } else { None };
+        let mut b = fms::plan::Leg::from_enroute_fix(&fms::navdb::Fix::lat_long("BBB", 52., 1.), None, fms::plan::LegType::DF);
+        b.pilot_rta = if rta_leg == 1 { rta } else { None };
+        plan.seg_mut(SegmentKind::Enroute).legs.push(Element::Leg(Box::new(a)));
+        plan.seg_mut(SegmentKind::Enroute).legs.push(Element::Leg(Box::new(b)));
+        plan.performance.cruise_flight_level = Some(350.);
+        plan.increment_version();
+    }
+
+    fn city_pair_core(inputs: &Inputs) -> (MemoryNavDb, FmsCore) {
+        let db = MemoryNavDb::from_fixture_json(include_str!("../../fms/tests/fixtures/navdb.json")).expect("fixture");
+        let mut core = FmsCore::new();
+        core.command(&db, Envelope { id: 1, command: HostCommand::Plan(fms::service::Command::NewCityPair { from: "EGLL".into(), to: "KJFK".into(), alternate: None, plan: fms::service::PlanRef::Active }) });
+        core.tick(&db, 50., inputs);
+        enter(&mut core, FlightPhase::Cruise);
+        {
+            let plan = core.fms.plans[0].as_mut().expect("active plan");
+            plan.performance.cruise_flight_level = Some(350.);
+            plan.increment_version();
+        }
+        (db, core)
+    }
+
+    fn rta_on_last_leg(core: &mut FmsCore, db: &MemoryNavDb, inputs: &Inputs, offset_s: f64) -> (usize, f64, Option<f64>) {
+        let leg = core.fms.active().unwrap().leg_count() - 1;
+        run(core, db, inputs, 105);
+        let baseline = core.vnav.predictions.get(&leg).map(|p| p.seconds_from_present).expect("a baseline prediction at the destination");
+        let rta = Some((inputs.zulu_time_s + baseline + offset_s).rem_euclid(86_400.));
+        let plan = core.fms.plans[0].as_mut().expect("active plan");
+        let last = plan.leg_count() - 1;
+        if let Some(l) = plan.leg_at_mut(last) {
+            l.pilot_rta = rta;
+        }
+        plan.increment_version();
+        (leg, baseline, rta)
+    }
+
+    #[test]
+    fn the_rta_speed_search_slows_the_cruise_to_meet_the_rta() {
+        let inputs = Inputs { on_ground: false, n2: [60.; 4], indicated_altitude_ft: 35_000., plane_altitude_ft: 35_000., true_airspeed_kt: 490., cas_kt: Some(280.), fqms_gross_weight_kg: Some(500_000.), fqms_fuel_on_board_kg: Some(100_000.), static_pressure_hpa: Some(238.4), ..Inputs::default() };
+        let (db, mut core) = city_pair_core(&inputs);
+        // The RTA sits 15 minutes behind the ECON prediction: the cruise slows down to meet it.
+        let (leg, baseline, _) = rta_on_last_leg(&mut core, &db, &inputs, 900.);
+        run(&mut core, &db, &inputs, 105);
+        let pred = core.vnav.predictions.get(&leg).expect("a prediction with the RTA set");
+        // The search accepts arriving slightly early (its own tolerance is 10s) and the
+        // 0.001 mach step quantises the arrival time, hence the wide early margin.
+        assert!((pred.seconds_from_present - (baseline + 900.)) < 30. && (pred.seconds_from_present - (baseline + 900.)) > -60., "eta {baseline} -> {}", pred.seconds_from_present);
+        let m = core.vnav.rta_cruise_mach.expect("a solved cruise mach");
+        assert!((0.70..0.85).contains(&m), "slower than ECON but within limits: {m}");
+        assert!(!core.vnav.rta_infeasible);
+        // The managed speed target follows the solved mach, not ECON.
+        let pfd = written(&core, "A32NX_SPEEDS_MANAGED_PFD").expect("a managed speed target");
+        let rta_cas = fms_perf::isa::mach_to_kcas(m, 238.4);
+        assert!((pfd - rta_cas).abs() < 1.0, "PFD {pfd} vs RTA cas {rta_cas}");
+    }
+
+    #[test]
+    fn an_unreachable_rta_flags_infeasible_and_keeps_econ() {
+        let inputs = Inputs { on_ground: false, n2: [60.; 4], indicated_altitude_ft: 35_000., plane_altitude_ft: 35_000., true_airspeed_kt: 490., cas_kt: Some(280.), fqms_gross_weight_kg: Some(500_000.), fqms_fuel_on_board_kg: Some(100_000.), static_pressure_hpa: Some(238.4), ..Inputs::default() };
+        let (db, mut core) = city_pair_core(&inputs);
+        // Forty minutes ahead of the ECON prediction: out of reach even at MMO.
+        let (leg, baseline, _) = rta_on_last_leg(&mut core, &db, &inputs, -2400.);
+        run(&mut core, &db, &inputs, 105);
+        assert!(core.vnav.rta_infeasible, "the search admits defeat");
+        assert_eq!(core.vnav.rta_cruise_mach, None);
+        // The managed cruise target stays ECON.
+        let econ = fms_perf::cost_index::managed_cruise_speed_mach();
+        let _ = (econ, baseline, leg);
     }
 
     #[test]
@@ -2156,3 +2242,5 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 }
+
+

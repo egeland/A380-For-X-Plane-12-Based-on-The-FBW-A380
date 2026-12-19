@@ -166,6 +166,8 @@ pub struct ManagedSpeedInputs {
     pub approach_vapp_kt: Option<f64>,
     pub static_pressure_hpa: Option<f64>,
     pub fms_cycle_time_ms: f64,
+    /// Cruise mach the RTA speed search settled on; replaces ECON when present.
+    pub rta_cruise_mach: Option<f64>,
 }
 
 impl Default for ManagedSpeedInputs {
@@ -189,6 +191,7 @@ impl Default for ManagedSpeedInputs {
             approach_vapp_kt: None,
             static_pressure_hpa: None,
             fms_cycle_time_ms: FMS_CYCLE_TIME_MS,
+            rta_cruise_mach: None,
         }
     }
 }
@@ -233,12 +236,18 @@ pub fn update_managed_speed(i: &ManagedSpeedInputs) -> ManagedSpeed {
         }
         FlightPhase::Cruise => {
             let mut speed = managed_cruise_speed();
+            let mut mach = managed_cruise_speed_mach();
+            if let Some(rta_mach) = i.rta_cruise_mach {
+                // The RTA speed search flies a fixed mach: convert to the PFD CAS.
+                speed = i.static_pressure_hpa.map_or(speed, |p| mach_to_kcas(rta_mach, p));
+                mach = rta_mach;
+            }
             if let Some(l) = i.climb_speed_limit {
                 if i.indicated_altitude_ft < l.under_altitude {
                     speed = speed.min(l.speed);
                 }
             }
-            let (v, m) = managed_targets(speed, managed_cruise_speed_mach(), i.static_pressure_hpa);
+            let (v, m) = managed_targets(speed, mach, i.static_pressure_hpa);
             v_pfd = Some(v);
             is_mach = m;
         }

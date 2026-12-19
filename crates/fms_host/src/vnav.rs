@@ -11,6 +11,7 @@ use fms_vnav::config::{AircraftConfig, FlapConf};
 use fms_vnav::constraints::{ConstraintLeg, ConstraintPlan, ConstraintType, CruiseStepEntry};
 use fms_vnav::descent::is_altitude_constraint_met;
 use fms_vnav::driver::{RecomputeInputs, UpdateInputs, VnavDriver, WindsFor};
+use fms_vnav::rta;
 use fms_vnav::guidance::{GuidanceInputs, SpeedData};
 use fms_vnav::manager::PresentState;
 use fms_vnav::modes::FcuModes;
@@ -144,6 +145,10 @@ pub struct VnavHost {
     pub params: Option<ComputationParameters>,
     pub modes: FcuModes,
     pub predictions: BTreeMap<usize, LegPrediction>,
+    /// Cruise mach the RTA speed search settled on; None without an RTA or when it cannot be met.
+    pub rta_cruise_mach: Option<f64>,
+    /// True when an RTA exists but even the fastest permitted speed arrives late.
+    pub rta_infeasible: bool,
     managed_profile: BTreeMap<usize, ManagedProfilePoint>,
     constraint_alt: f64,
     last_ready: Option<bool>,
@@ -152,7 +157,7 @@ pub struct VnavHost {
 
 impl Default for VnavHost {
     fn default() -> Self {
-        VnavHost { driver: VnavDriver::new(config()), params: None, modes: FcuModes::default(), predictions: BTreeMap::new(), managed_profile: BTreeMap::new(), constraint_alt: 0., last_ready: None, athr_speed_published: false }
+        VnavHost { driver: VnavDriver::new(config()), params: None, modes: FcuModes::default(), predictions: BTreeMap::new(), rta_cruise_mach: None, rta_infeasible: false, managed_profile: BTreeMap::new(), constraint_alt: 0., last_ready: None, athr_speed_published: false }
     }
 }
 
@@ -377,8 +382,50 @@ impl VnavHost {
             winds: &winds,
         };
         self.driver.recompute(&params, &ri);
+        self.rta_speed_search(&params, &ri, plan, calc, c);
         self.params = Some(params);
         self.update_predictions(plan, calc);
+    }
+
+    /// The RTA closed loop: bisect the cruise mach against the predicted eta
+    /// at the RTA waypoint, rerunning the driver's predictions per candidate.
+    fn rta_speed_search(&mut self, params: &ComputationParameters, ri: &RecomputeInputs<'_, 'static>, plan: &FlightPlan, calc: &[Option<LegCalc>], c: &VnavContext) {
+        self.rta_cruise_mach = None;
+        self.rta_infeasible = false;
+        let Some((distance, rta_abs)) = plan.rta_leg().and_then(|leg| {
+            let d = calc.get(leg).and_then(|c| c.as_ref()).map(|c| c.cumulative_distance_with_transitions)?;
+            Some((d, plan.leg_at(leg).and_then(|l| l.pilot_rta)?))
+        }) else {
+            return;
+        };
+        let atm = params.atmosphere();
+        let cruise_alt = params.cruise_altitude;
+        // Slow bound: the green dot mach at cruise level (the FMS's own minimum);
+        // fast bound: MMO. shortcut: the descent phase keeps its ECON speed.
+        let slow = c.speeds.green_dot.filter(|g| *g > 0.).map_or(0.78, |g| atm.mach_from_cas(cruise_alt, g).max(0.70));
+        let fast = fms_perf::constants::MMO;
+        let driver = &mut self.driver;
+        let now = c.inputs.zulu_time_s;
+        let target = (rta_abs - now).rem_euclid(86_400.);
+        let mut eta = |m: f64| {
+            let mut p = params.clone();
+            p.managed_cruise_speed_mach = m;
+            p.managed_cruise_speed = atm.cas_from_mach(cruise_alt, m);
+            driver.recompute(&p, ri);
+            driver.mcdu_profile.as_ref().filter(|m| m.is_ready_to_display).map_or(f64::NAN, |m| m.interpolate_everything_from_start(distance, true).seconds_from_present)
+        };
+        match rta::search(target, slow, fast, &mut eta) {
+            rta::RtaSearch::Speed(m) => {
+                // Leave the driver on the chosen speed, not on the last probed one.
+                let _ = eta(m);
+                self.rta_cruise_mach = Some(m);
+            }
+            rta::RtaSearch::Infeasible => {
+                // Predictions stay on the ECON profile.
+                let _ = eta(params.managed_cruise_speed_mach);
+                self.rta_infeasible = true;
+            }
+        }
     }
 
     fn update_predictions(&mut self, plan: &FlightPlan, calc: &[Option<LegCalc>]) {
